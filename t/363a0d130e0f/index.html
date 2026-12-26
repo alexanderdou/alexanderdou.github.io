@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<title>Private</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f2;--fg:#1d1d1b;--muted:#6b6a66;--line:#d6d4ce;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#eeede9;--muted:#9c9b96;--line:#3a3936;--err:#f2b8b5}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,sans-serif;padding:16px}
+form{width:100%;max-width:320px;display:grid;gap:12px}
+h1{font-size:17px;font-weight:600;margin:0}
+input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;width:100%}
+button{background:var(--fg);color:var(--bg);border-color:var(--fg);cursor:pointer}
+button:disabled{opacity:.6;cursor:progress}
+p{margin:0;font-size:14px;color:var(--muted);min-height:1.4em}
+p.err{color:var(--err)}
+</style></head>
+<body>
+<form id="f" autocomplete="off">
+ <h1>Private — enter password</h1>
+ <input id="pw" type="password" aria-label="Password" autocomplete="current-password" required autofocus>
+ <button id="go" type="submit">Open</button>
+ <p id="msg" role="status"></p>
+</form>
+<script>
+(()=>{
+const $=id=>document.getElementById(id)
+const msg=(t,err)=>{$('msg').textContent=t;$('msg').className=err?'err':''}
+const DB='private-page',STORE='k'
+const enc=new TextEncoder(),b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
+function idb(mode,fn){
+ return new Promise((resolve,reject)=>{
+  const r=indexedDB.open(DB,1)
+  r.onupgradeneeded=()=>r.result.createObjectStore(STORE)
+  r.onerror=()=>reject(r.error)
+  r.onsuccess=()=>{
+   const d=r.result,tx=d.transaction(STORE,mode),req=fn(tx.objectStore(STORE))
+   tx.oncomplete=()=>{d.close();resolve(req&&req.result)}
+   tx.onerror=tx.onabort=()=>{d.close();reject(tx.error)}
+  }
+ })
+}
+async function meta(){
+ const r=await fetch('meta.json',{cache:'no-cache'})
+ if(!r.ok)throw Error('meta')
+ return r.json()
+}
+async function derive(password,m){
+ const pw=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits'])
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:b64(m.kdf.salt),iterations:m.kdf.iterations},pw,256)
+ const master=await crypto.subtle.importKey('raw',bits,'HKDF',false,['deriveKey'])
+ return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:new Uint8Array(0),info:enc.encode(m.kdf.info)},master,{name:'AES-GCM',length:256},false,['decrypt'])
+}
+async function opens(key,m){
+ try{
+  const t=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(m.check.iv),additionalData:enc.encode('check')},key,b64(m.check.ct))
+  return new TextDecoder().decode(t)===m.check.text
+ }catch{return false}
+}
+async function enter(key){
+ await idb('readwrite',s=>s.put(key,'key'))
+ const reg=await navigator.serviceWorker.register('sw.js',{scope:'./'})
+ const ready=await navigator.serviceWorker.ready
+ ;(ready.active||reg.active)?.postMessage({type:'key',key})
+ location.replace('./')
+}
+async function forget(){
+ try{await idb('readwrite',s=>s.delete('key'))}catch{}
+ for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister()
+ history.replaceState(null,'','./')
+ msg('This device no longer has access.')
+}
+async function start(){
+ if(!('serviceWorker' in navigator)||!window.crypto||!crypto.subtle||!window.indexedDB){
+  msg('This browser cannot open this page. Try a current Chrome, Safari or Firefox (not a private window).',true)
+  $('go').disabled=true;return
+ }
+ if(new URLSearchParams(location.search).has('forget'))return forget()
+ // A remembered key whose worker is missing (cleared site data, first load after an update).
+ try{
+  const key=await idb('readonly',s=>s.get('key'))
+  if(key&&!sessionStorage.getItem('retried')){
+   const m=await meta()
+   if(await opens(key,m)){sessionStorage.setItem('retried','1');msg('Opening…');return enter(key)}
+   await idb('readwrite',s=>s.delete('key'))
+  }
+ }catch{}
+}
+$('f').addEventListener('submit',async e=>{
+ e.preventDefault()
+ $('go').disabled=true;msg('Checking…')
+ try{
+  const m=await meta(),key=await derive($('pw').value,m)
+  if(!await opens(key,m)){msg('Wrong password. Try again.',true);$('go').disabled=false;$('pw').select();return}
+  $('pw').value='';msg('Opening…')
+  sessionStorage.removeItem('retried')
+  await enter(key)
+ }catch(err){
+  msg('Something went wrong. Reload and try again.',true);$('go').disabled=false
+ }
+})
+start()
+})()
+</script>
+</body></html>

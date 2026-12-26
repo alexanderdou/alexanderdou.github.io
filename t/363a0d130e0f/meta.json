@@ -1,0 +1,24 @@
+{
+ "v": 1,
+ "build": "f52812c55649",
+ "kdf": {
+  "name": "PBKDF2",
+  "hash": "SHA-256",
+  "iterations": 600000,
+  "salt": "e1HMiGG8o7C42J8TpLN3rw==",
+  "info": "private-page/enc/v1"
+ },
+ "check": {
+  "text": "private-page-check",
+  "iv": "/FIAfUOpY5JorKZe",
+  "ct": "ZqIwSghMl0wJVc4ec96dD+LtKm7cVYb0Xnkq1XKZRUsB2A=="
+ },
+ "index": {
+  "id": "index",
+  "size": 8073,
+  "chunks": 1,
+  "parts": [
+   "7a4a30c18267ef572ab9dcb9.bin"
+  ]
+ }
+}
